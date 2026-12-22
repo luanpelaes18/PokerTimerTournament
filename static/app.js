@@ -921,6 +921,7 @@
     // Chamado toda vez que se navega pra tela Configuração (ver aplicarRota)
     // — busca a lista de modelos atualizada e desenha a galeria.
     carregarModelosFicha().then(renderizarModelosConfig);
+    carregarUsuarios();
   }
 
   // Linha avulsa de "nome da cor + foto" no formulário de novo modelo — não tem
@@ -1012,6 +1013,291 @@
     });
   }
 
+  // ------------------------------------------------------- login e sessão --
+  // Quem está logado neste navegador. O token de sessão fica num cookie
+  // HttpOnly que o JavaScript nem consegue ler; aqui guardamos só o que o
+  // servidor respondeu em GET /api/me (nome e papel), para decidir o que mostrar.
+  // A segurança de verdade é a checagem do servidor: esconder um botão aqui é
+  // só para não oferecer o que a pessoa não pode fazer.
+
+  var usuarioLogado = null;    // {id, username, role} ou null (ninguém logado)
+  var precisaSetup = false;     // true = não existe nenhum usuário ainda (primeiro acesso)
+  var sessaoCarregada = false;   // false até a primeira resposta de /api/me (antes disso aplicarRota espera)
+
+  // Ordem dos papéis, do menor para o maior — mesma ordem de db.PAPEIS_VALIDOS
+  // no servidor. Usada por papelAlcanca().
+  var ORDEM_PAPEIS = ["gerente", "admin"];
+
+  // Rotas que exigem papel Admin. As outras rotas (exceto timer/login/offline)
+  // exigem só estar logado (Gerente ou Admin).
+  var ROTAS_SO_ADMIN = ["admin", "configuracao"];
+
+  // Rotas abertas sem login: a TV abre o Timer direto (decisão 1 do plano).
+  var ROTAS_PUBLICAS = ["timer", "login", "offline"];
+
+  // Liga o código de erro que o servidor manda em "detail" à chave de texto
+  // traduzido. Códigos que não estão aqui caem numa mensagem genérica.
+  var ERROS_API = {
+    credenciais_invalidas: "login_erro_credenciais",
+    senha_curta: "erro_senha_curta",
+    usuario_invalido: "erro_usuario_invalido",
+    usuario_existe: "erro_usuario_existe",
+    sem_permissao: "erro_sem_permissao",
+    remover_a_si_mesmo: "config_erro_remover_si_mesmo",
+    ultimo_admin: "config_erro_ultimo_admin",
+  };
+
+  function papelAlcanca(papelMinimo) {
+    // True se o usuário logado tem papel igual ou maior que papelMinimo.
+    // Ex: Admin alcança "gerente"; Gerente não alcança "admin".
+    if (!usuarioLogado) return false;
+    return ORDEM_PAPEIS.indexOf(usuarioLogado.role) >= ORDEM_PAPEIS.indexOf(papelMinimo);
+  }
+
+  function lerCodigoErro(resp) {
+    // Lê o corpo de uma resposta de erro do FastAPI ({"detail": "codigo"}) e
+    // devolve uma Promise com o código (ou "" se o corpo não for JSON).
+    return resp.json().then(function (d) { return d && d.detail ? String(d.detail) : ""; }, function () { return ""; });
+  }
+
+  function mensagemDoErro(codigo, chavePadrao) {
+    // Transforma o código de erro em texto para a pessoa. O bloqueio por
+    // excesso de tentativas vem como "muitas_tentativas:SEGUNDOS".
+    if (codigo.indexOf("muitas_tentativas:") === 0) {
+      return tr("login_erro_bloqueio", { segundos: codigo.split(":")[1] });
+    }
+    return tr(ERROS_API[codigo] || chavePadrao);
+  }
+
+  function carregarSessao() {
+    // Pergunta ao servidor se já existe algum usuário e quem está logado
+    // neste navegador. Chamado uma vez na abertura da página (ver boot).
+    return fetch("/api/me")
+      .then(function (r) { return r.json(); })
+      .then(function (dados) {
+        precisaSetup = !!dados.needsSetup;
+        usuarioLogado = dados.user || null;
+      })
+      .catch(function () { /* sem servidor: a tela de offline cuida disso */ })
+      .then(function () {
+        sessaoCarregada = true;
+        renderizarUsuarioMenu();
+        renderizarLogin();
+        aplicarRota();
+      });
+  }
+
+  function renderizarLogin() {
+    // A mesma tela serve para "Entrar" e para "Criar administrador" (primeiro
+    // acesso). Aqui trocamos título, texto, botão e o campo de confirmar senha.
+    document.getElementById("login-titulo").textContent = tr(precisaSetup ? "login_titulo_setup" : "login_titulo");
+    document.getElementById("login-desc").textContent = tr(precisaSetup ? "login_desc_setup" : "login_desc");
+    document.getElementById("login-botao").textContent = tr(precisaSetup ? "login_criar" : "login_entrar");
+    document.getElementById("login-campo-confirmar").style.display = precisaSetup ? "" : "none";
+    document.getElementById("login-senha").autocomplete = precisaSetup ? "new-password" : "current-password";
+  }
+
+  function renderizarUsuarioMenu() {
+    // Topo do menu: "nome (papel)" + botão Sair. Também esconde os cartões do
+    // menu cujo papel mínimo (atributo data-papel no HTML) a pessoa não alcança.
+    var rotulo = document.getElementById("menu-usuario");
+    var botaoSair = document.getElementById("botao-sair");
+    if (usuarioLogado) {
+      rotulo.textContent = tr("menu_usuario_logado", { nome: usuarioLogado.username, papel: tr("papel_" + usuarioLogado.role) });
+      botaoSair.style.display = "";
+    } else {
+      rotulo.textContent = "";
+      botaoSair.style.display = "none";
+    }
+    document.querySelectorAll(".grade-menu [data-papel]").forEach(function (cartao) {
+      cartao.style.display = papelAlcanca(cartao.getAttribute("data-papel")) ? "" : "none";
+    });
+  }
+
+  function entrouComSucesso(usuario) {
+    // Depois de login ou setup bem-sucedido: guarda o usuário, limpa o
+    // formulário e mostra a tela que a pessoa tinha pedido (ou o menu).
+    usuarioLogado = usuario;
+    precisaSetup = false;
+    ["login-usuario", "login-senha", "login-confirmar"].forEach(function (id) { document.getElementById(id).value = ""; });
+    document.getElementById("login-erro").textContent = "";
+    if (rotaDesejada === "login") irPara("menu");
+    renderizarUsuarioMenu();
+    renderizarLogin();
+    aplicarRota();
+  }
+
+  function irPara(rota) {
+    // Troca a rota sem criar entrada nova no histórico do navegador (o botão
+    // "voltar" não volta para uma tela que a pessoa não podia abrir).
+    history.replaceState(null, "", "#" + rota);
+    rotaDesejada = rota;
+  }
+
+  function wireLogin() {
+    // Liga o formulário de login/setup, o botão Sair e o aviso de sessão expirada.
+    var form = document.getElementById("form-login");
+    var erro = document.getElementById("login-erro");
+    var botao = document.getElementById("login-botao");
+
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault(); // sem isso o navegador recarregaria a página
+      var usuario = document.getElementById("login-usuario").value.trim();
+      var senha = document.getElementById("login-senha").value;
+      if (precisaSetup && senha !== document.getElementById("login-confirmar").value) {
+        erro.textContent = tr("login_erro_senhas_diferentes");
+        return;
+      }
+      erro.textContent = "";
+      botao.disabled = true; // evita clique duplo enquanto o servidor responde
+      fetch(precisaSetup ? "/api/setup" : "/api/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: usuario, password: senha }),
+      })
+        .then(function (r) {
+          if (r.ok) return r.json().then(function (d) { entrouComSucesso(d.user); });
+          return lerCodigoErro(r).then(function (codigo) {
+            // setup_ja_feito: alguém criou o admin em outro aparelho — vira tela de login normal.
+            if (codigo === "setup_ja_feito") { precisaSetup = false; renderizarLogin(); }
+            erro.textContent = mensagemDoErro(codigo, "login_erro_generico");
+          });
+        })
+        .catch(function () { erro.textContent = tr("login_erro_generico"); })
+        .then(function () { botao.disabled = false; });
+    });
+
+    document.getElementById("botao-sair").addEventListener("click", function () {
+      fetch("/api/logout", { method: "POST" }).catch(function () {}).then(function () {
+        usuarioLogado = null;
+        irPara("menu"); // sem login, aplicarRota leva para a tela de login
+        renderizarUsuarioMenu();
+        aplicarRota();
+      });
+    });
+
+    // Disparado pelo fetch embrulhado em api.js quando alguma rota responde 401.
+    window.addEventListener("sessao-expirada", function () {
+      if (!usuarioLogado) return; // já estava deslogado: nada a avisar
+      usuarioLogado = null;
+      Api.avisar(tr("sessao_expirada"));
+      renderizarUsuarioMenu();
+      aplicarRota();
+    });
+  }
+
+  // ------------------------------------------------- usuários (Configuração) --
+
+  var ultimaListaUsuarios = null;      // última lista recebida de GET /api/users (redesenhar ao trocar idioma)
+  var idiomaDaListaUsuarios = null;     // idioma em que essa lista foi desenhada pela última vez
+
+  function carregarUsuarios() {
+    // Busca a lista de usuários e desenha. Só o Admin chega aqui (a tela
+    // Configuração é só dele), e o servidor confere de novo.
+    fetch("/api/users")
+      .then(function (r) { if (!r.ok) throw new Error("falha"); return r.json(); })
+      .then(renderizarUsuariosConfig)
+      .catch(function () { Api.avisar(tr("config_erro_usuarios")); });
+  }
+
+  function renderizarUsuariosConfig(lista) {
+    // Uma linha por usuário dentro de #config-lista-usuarios.
+    ultimaListaUsuarios = lista;
+    idiomaDaListaUsuarios = I18N.localeAtual();
+    var container = document.getElementById("config-lista-usuarios");
+    container.textContent = "";
+    lista.forEach(function (u) { container.appendChild(construirLinhaUsuario(u)); });
+  }
+
+  function construirLinhaUsuario(u) {
+    // Linha: "nome (você)" · papel · [Trocar senha] · [Remover].
+    // "Trocar senha" abre um campo de senha na própria linha (em vez de um
+    // prompt(), que mostraria a senha digitada em texto aberto).
+    var ehVoce = usuarioLogado && u.id === usuarioLogado.id;
+    var linha = el("div", "linha-usuario");
+    linha.appendChild(el("span", "nome", u.username + (ehVoce ? " " + tr("config_usuario_voce") : "")));
+    linha.appendChild(el("span", "rotulo", tr("papel_" + u.role)));
+
+    var botaoSenha = el("button", "botao", tr("config_trocar_senha"));
+    botaoSenha.type = "button";
+    linha.appendChild(botaoSenha);
+
+    // Campo + Salvar + Cancelar, escondidos até clicar em "Trocar senha".
+    var campoSenha = el("input");
+    campoSenha.type = "password";
+    campoSenha.autocomplete = "new-password";
+    campoSenha.placeholder = tr("config_nova_senha_placeholder");
+    var botaoSalvar = el("button", "botao primario", tr("config_salvar_senha"));
+    botaoSalvar.type = "button";
+    var botaoCancelar = el("button", "botao", tr("config_cancelar"));
+    botaoCancelar.type = "button";
+    [campoSenha, botaoSalvar, botaoCancelar].forEach(function (e) { e.style.display = "none"; linha.appendChild(e); });
+
+    function mostrarEdicao(sim) {
+      // Alterna entre o botão "Trocar senha" e o trio campo/Salvar/Cancelar.
+      botaoSenha.style.display = sim ? "none" : "";
+      [campoSenha, botaoSalvar, botaoCancelar].forEach(function (e) { e.style.display = sim ? "" : "none"; });
+      campoSenha.value = "";
+      if (sim) campoSenha.focus();
+    }
+    botaoSenha.addEventListener("click", function () { mostrarEdicao(true); });
+    botaoCancelar.addEventListener("click", function () { mostrarEdicao(false); });
+    botaoSalvar.addEventListener("click", function () {
+      fetch("/api/users/" + encodeURIComponent(u.id) + "/password", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: campoSenha.value }),
+      })
+        .then(function (r) {
+          if (r.ok) { mostrarEdicao(false); Api.avisar(tr("config_senha_trocada", { nome: u.username })); return; }
+          return lerCodigoErro(r).then(function (codigo) { Api.avisar(mensagemDoErro(codigo, "config_erro_usuario")); });
+        })
+        .catch(function () { Api.avisar(tr("config_erro_usuario")); });
+    });
+
+    if (!ehVoce) { // ninguém remove o próprio usuário (o servidor também bloqueia)
+      var botaoRemover = el("button", "botao perigo", tr("config_remover_usuario"));
+      botaoRemover.type = "button";
+      botaoRemover.addEventListener("click", function () {
+        if (!confirm(tr("config_confirmar_remover_usuario", { nome: u.username }))) return;
+        fetch("/api/users/" + encodeURIComponent(u.id), { method: "DELETE" })
+          .then(function (r) {
+            if (r.ok) return r.json().then(renderizarUsuariosConfig);
+            return lerCodigoErro(r).then(function (codigo) { Api.avisar(mensagemDoErro(codigo, "config_erro_usuario")); });
+          })
+          .catch(function () { Api.avisar(tr("config_erro_usuario")); });
+      });
+      linha.appendChild(botaoRemover);
+    }
+    return linha;
+  }
+
+  function wireUsuariosConfig() {
+    // Liga o botão "Adicionar usuário" da Configuração.
+    document.getElementById("config-botao-add-usuario").addEventListener("click", function () {
+      var campoNome = document.getElementById("config-novo-usuario");
+      var campoSenha = document.getElementById("config-nova-senha");
+      var nome = campoNome.value.trim();
+      fetch("/api/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: nome, password: campoSenha.value, role: document.getElementById("config-novo-papel").value }),
+      })
+        .then(function (r) {
+          if (r.ok) {
+            return r.json().then(function (lista) {
+              renderizarUsuariosConfig(lista);
+              campoNome.value = "";
+              campoSenha.value = "";
+              Api.avisar(tr("config_usuario_adicionado", { nome: nome }));
+            });
+          }
+          return lerCodigoErro(r).then(function (codigo) { Api.avisar(mensagemDoErro(codigo, "config_erro_usuario")); });
+        })
+        .catch(function () { Api.avisar(tr("config_erro_usuario")); });
+    });
+  }
+
   // ------------------------------------------------------------- roteador --
 
   var statusConexaoAtual = "conectando"; // último status recebido de Api.aoAtualizarConexao
@@ -1026,6 +1312,20 @@
     // aberta (Gerente, Admin, Configuração) tem sua função "entrar..."
     // chamada aqui.
     var alvo = statusConexaoAtual === "offline" ? "offline" : rotaDesejada;
+    // Antes de saber quem está logado (resposta de /api/me), só as rotas
+    // públicas podem aparecer — evita piscar o menu e depois trocar pro login.
+    if (!sessaoCarregada && ROTAS_PUBLICAS.indexOf(alvo) === -1) return;
+    if (ROTAS_PUBLICAS.indexOf(alvo) === -1) {
+      if (!usuarioLogado) {
+        alvo = "login"; // rotaDesejada continua guardada: depois do login, vai pra ela
+      } else if (ROTAS_SO_ADMIN.indexOf(alvo) !== -1 && !papelAlcanca("admin")) {
+        Api.avisar(tr("erro_sem_permissao"));
+        irPara("menu");
+        alvo = "menu";
+      }
+    }
+    // Já logado e pediu #login (ex: botão voltar do navegador): vai pro menu.
+    if (alvo === "login" && usuarioLogado) { irPara("menu"); alvo = "menu"; }
     document.querySelectorAll(".tela").forEach(function (sec) { sec.classList.remove("ativa"); });
     var secao = document.getElementById("tela-" + alvo);
     if (secao) secao.classList.add("ativa");
@@ -1503,12 +1803,18 @@
     // "online"/"sem conexão"/"conectando…" no menu e força aplicarRota() de
     // novo (que troca pra tela de offline se for o caso).
     statusConexaoAtual = status;
-    var selo = document.getElementById("selo-conexao");
-    if (selo) {
-      selo.className = "selo-conexao " + status;
-      selo.textContent = status === "online" ? tr("online") : status === "offline" ? tr("offline") : tr("conectando");
-    }
+    desenharSeloConexao();
     aplicarRota();
+  }
+
+  function desenharSeloConexao() {
+    // Cor (classe CSS) e texto traduzido do selo, conforme statusConexaoAtual.
+    // Separado de atualizarSeloConexao para aplicarIdioma poder redesenhar só
+    // o texto, sem chamar aplicarRota a cada snapshot recebido.
+    var selo = document.getElementById("selo-conexao");
+    if (!selo) return;
+    selo.className = "selo-conexao " + statusConexaoAtual;
+    selo.textContent = statusConexaoAtual === "online" ? tr("online") : statusConexaoAtual === "offline" ? tr("offline") : tr("conectando");
   }
 
   // ------------------------------------------------------------------- tema --
@@ -1653,6 +1959,14 @@
   function aplicarIdioma(idioma) {
     I18N.definirIdioma(idioma || "pt-BR");
     renderizarIdiomasConfig(idioma || "pt-BR");
+    // Textos de login/usuários são montados por JS (não têm data-i18n), então
+    // precisam ser redesenhados aqui. A lista de usuários só é redesenhada se
+    // o idioma mudou de fato — redesenhar sempre apagaria uma senha que
+    // alguém estivesse digitando no campo "Trocar senha".
+    renderizarUsuarioMenu();
+    renderizarLogin();
+    desenharSeloConexao();
+    if (ultimaListaUsuarios && idiomaDaListaUsuarios !== I18N.localeAtual()) renderizarUsuariosConfig(ultimaListaUsuarios);
   }
 
   // --------------------------------------------------------------- wiring --
@@ -1742,6 +2056,8 @@
   wirePremiacao();                // liga os botões de premiação
   wireSeletorTorneio();             // liga o botão "Ativar este torneio"
   wireConfiguracao();                 // liga upload de logo e "Adicionar modelo"
+  wireLogin();                          // liga formulário de login/setup, Sair e sessão expirada
+  wireUsuariosConfig();                  // liga "Adicionar usuário" na Configuração
 
   // A partir daqui a página passa a reagir a dados: toda vez que chegar um
   // snapshot novo (WS ou polling) ou o status de conexão mudar, as funções
@@ -1751,5 +2067,6 @@
   Api.conectarWs();
 
   TimerEngine.iniciar(); // começa o loop de 250ms do relógio
-  aplicarRota();           // mostra a tela certa, conforme o hash (#...) da URL agora
+  aplicarRota();           // mostra já a tela se ela for pública (ex: #timer na TV)
+  carregarSessao();         // descobre quem está logado e então mostra a tela certa
 })();

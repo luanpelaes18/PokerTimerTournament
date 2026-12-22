@@ -593,3 +593,62 @@ table.niveis td, table.niveis th { text-align: center; }
   .timer-stats { gap: 18px; }
   table.lista th:nth-child(1), table.lista td:nth-child(1) { min-width: 90px; }
 }
+
+/* ------------------------------------------------------------ login -- */
+/* Tela #login (e "Criar administrador" no primeiro acesso): uma caixa
+   centralizada na tela, com a logo em cima. */
+#tela-login.ativa {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 90vh;
+}
+.caixa-login {
+  width: 100%;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.caixa-login .logo-menu { align-self: center; width: 64px; height: 64px; }
+.caixa-login h1 { margin: 0; text-align: center; font-size: 1.4rem; color: var(--texto); }
+.caixa-login .rotulo { margin: 0; text-align: center; }
+.caixa-login .botao { justify-content: center; }
+/* Mensagem de erro do login (senha errada, muitas tentativas...). Some quando vazia. */
+.erro-login { margin: 0; color: var(--vermelho); font-size: 0.9rem; min-height: 1.2em; }
+.erro-login:empty { display: none; }
+/* Link discreto para a TV abrir o Timer sem login. */
+.link-tv { text-align: center; color: var(--texto-fraco); font-size: 0.85rem; }
+
+/* Nome de quem está logado, no topo do menu (ao lado do botão Sair). */
+.usuario-logado { align-self: center; }
+
+/* Select dentro de .campo (papel do novo usuário) com o mesmo visual dos inputs. */
+.campo select {
+  background: var(--bg);
+  border: 1px solid var(--borda);
+  color: var(--texto);
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 0.95rem;
+}
+
+/* Uma linha por usuário na Configuração: nome + papel à esquerda, ações à direita. */
+.linha-usuario {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--borda);
+}
+.linha-usuario .nome { font-weight: 600; flex: 1 1 140px; }
+.linha-usuario input {
+  background: var(--bg);
+  border: 1px solid var(--borda);
+  color: var(--texto);
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 0.9rem;
+  width: 150px;
+}

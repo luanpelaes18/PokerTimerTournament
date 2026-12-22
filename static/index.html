@@ -21,14 +21,18 @@
         </div>
       </div>
       <div class="nav-telas">
-        <span id="selo-conexao" class="selo-conexao" data-i18n="conectando">conectando…</span>
+        <!-- texto definido por app.js (desenharSeloConexao), não por data-i18n: senão a
+             tradução sobrescreveria "online" com "conectando…" a cada atualização -->
+        <span id="selo-conexao" class="selo-conexao">conectando…</span>
+        <span class="rotulo usuario-logado" id="menu-usuario"></span>
+        <button class="botao" id="botao-sair" type="button" data-i18n="sair">Sair</button>
       </div>
     </div>
     <div class="grade-menu">
-      <a class="cartao" href="#gerente"><span data-i18n="menu_gerente_titulo">Gerente</span><span class="cartao-desc" data-i18n="menu_gerente_desc">Jogadores, timer, pagamentos e finalização</span></a>
+      <a class="cartao" href="#gerente" data-papel="gerente"><span data-i18n="menu_gerente_titulo">Gerente</span><span class="cartao-desc" data-i18n="menu_gerente_desc">Jogadores, timer, pagamentos e finalização</span></a>
       <a class="cartao" href="#timer"><span data-i18n="menu_timer_titulo">Timer</span><span class="cartao-desc" data-i18n="menu_timer_desc">Relógio para a TV/monitor</span></a>
-      <a class="cartao" href="#admin"><span data-i18n="menu_admin_titulo">Admin</span><span class="cartao-desc" data-i18n="menu_admin_desc">Cadastro de torneios e histórico</span></a>
-      <a class="cartao" href="#configuracao"><span data-i18n="menu_config_titulo">Configuração</span><span class="cartao-desc" data-i18n="menu_config_desc">Logo, modelos de ficha e tema de cores do sistema</span></a>
+      <a class="cartao" href="#admin" data-papel="admin"><span data-i18n="menu_admin_titulo">Admin</span><span class="cartao-desc" data-i18n="menu_admin_desc">Cadastro de torneios e histórico</span></a>
+      <a class="cartao" href="#configuracao" data-papel="admin"><span data-i18n="menu_config_titulo">Configuração</span><span class="cartao-desc" data-i18n="menu_config_desc">Logo, modelos de ficha e tema de cores do sistema</span></a>
     </div>
   </section>
 
@@ -152,12 +156,12 @@
             <span class="selo-conexao" id="admin-selo-configurado">não salvo</span>
           </div>
           <form class="form-grade" id="form-admin-geral">
-            <label class="campo" data-i18n="admin_nome_torneio">Nome do torneio<input type="text" id="admin-input-nome"></label>
-            <label class="campo" data-i18n="admin_fichas_buyin">Fichas do buy-in<input type="text" inputmode="text" id="admin-input-entry" placeholder="ex: 2k"></label>
-            <label class="campo" data-i18n="admin_fichas_rebuy">Fichas do rebuy<input type="text" inputmode="text" id="admin-input-reentry" placeholder="ex: 2k"></label>
-            <label class="campo" data-i18n="admin_fichas_addon">Fichas do add-on<input type="text" inputmode="text" id="admin-input-addon" placeholder="ex: 2k"></label>
-            <label class="campo" data-i18n="admin_preco_acao">Preço por ação (R$)<input type="text" inputmode="text" id="admin-input-preco" placeholder="ex: 20"></label>
-            <label class="campo" data-i18n="admin_parte_dealer">Parte do dealer por ação (R$)<input type="text" inputmode="text" id="admin-input-dealer" placeholder="ex: 5"></label>
+            <label class="campo"><span data-i18n="admin_nome_torneio">Nome do torneio</span><input type="text" id="admin-input-nome"></label>
+            <label class="campo"><span data-i18n="admin_fichas_buyin">Fichas do buy-in</span><input type="text" inputmode="text" id="admin-input-entry" placeholder="ex: 2k"></label>
+            <label class="campo"><span data-i18n="admin_fichas_rebuy">Fichas do rebuy</span><input type="text" inputmode="text" id="admin-input-reentry" placeholder="ex: 2k"></label>
+            <label class="campo"><span data-i18n="admin_fichas_addon">Fichas do add-on</span><input type="text" inputmode="text" id="admin-input-addon" placeholder="ex: 2k"></label>
+            <label class="campo"><span data-i18n="admin_preco_acao">Preço por ação (R$)</span><input type="text" inputmode="text" id="admin-input-preco" placeholder="ex: 20"></label>
+            <label class="campo"><span data-i18n="admin_parte_dealer">Parte do dealer por ação (R$)</span><input type="text" inputmode="text" id="admin-input-dealer" placeholder="ex: 5"></label>
           </form>
           <button class="botao primario" id="admin-botao-salvar" type="button" data-i18n="admin_salvar">Salvar</button>
 
@@ -200,6 +204,24 @@
     </div>
 
     <div class="cartao">
+      <h3 style="margin-top:0" data-i18n="config_usuarios_titulo">Usuários</h3>
+      <p class="rotulo" data-i18n="config_usuarios_desc">Quem pode entrar no sistema. Gerente controla o jogo (jogadores, timer, pagamentos, premiação); Admin faz tudo, inclusive esta tela. A TV do Timer não precisa de login.</p>
+      <div id="config-lista-usuarios"></div>
+      <h3 style="margin-top:20px" data-i18n="config_novo_usuario_titulo">Novo usuário</h3>
+      <div class="form-grade">
+        <label class="campo"><span data-i18n="login_usuario">Usuário</span><input type="text" id="config-novo-usuario" autocomplete="off" autocapitalize="none"></label>
+        <label class="campo"><span data-i18n="login_senha">Senha</span><input type="password" id="config-nova-senha" autocomplete="new-password"></label>
+        <label class="campo"><span data-i18n="config_papel">Papel</span>
+          <select id="config-novo-papel">
+            <option value="gerente" data-i18n="papel_gerente">Gerente</option>
+            <option value="admin" data-i18n="papel_admin">Admin</option>
+          </select>
+        </label>
+      </div>
+      <button class="botao primario" id="config-botao-add-usuario" type="button" data-i18n="config_adicionar_usuario">Adicionar usuário</button>
+    </div>
+
+    <div class="cartao" style="margin-top:16px">
       <h3 style="margin-top:0" data-i18n="config_tema_titulo">Tema de cores</h3>
       <p class="rotulo" data-i18n="config_tema_desc">
         Esquema de cores do sistema inteiro (separado do interruptor claro/escuro).
@@ -240,11 +262,27 @@
       <div id="config-lista-modelos"></div>
 
       <h3 style="margin-top:20px" data-i18n="config_adicionar_modelo_titulo">Adicionar modelo</h3>
-      <label class="campo campo-largo" data-i18n="config_nome_modelo">Nome do modelo<input type="text" id="config-modelo-nome" placeholder="ex: LKpoker"></label>
+      <label class="campo campo-largo"><span data-i18n="config_nome_modelo">Nome do modelo</span><input type="text" id="config-modelo-nome" placeholder="ex: LKpoker"></label>
       <div id="config-cores-lista" style="margin-top:12px"></div>
       <button class="botao" id="config-botao-add-cor" type="button" style="margin-top:8px" data-i18n="config_adicionar_cor">+ Adicionar cor</button>
       <button class="botao primario" id="config-botao-add-modelo" type="button" style="margin-top:12px; display:block" data-i18n="config_salvar_novo_modelo">Salvar novo modelo</button>
     </div>
+  </section>
+
+  <!-- #login — também é a tela de "primeiro acesso" (criar administrador):
+       app.js troca título/texto e mostra o campo de confirmar senha. -->
+  <section id="tela-login" class="tela">
+    <form class="cartao caixa-login" id="form-login" autocomplete="on">
+      <img src="img/lk-logo.png" alt="" class="logo-menu">
+      <h1 id="login-titulo" data-i18n="login_titulo">Entrar</h1>
+      <p class="rotulo" id="login-desc" data-i18n="login_desc">Use o usuário e a senha cadastrados pelo administrador.</p>
+      <label class="campo"><span data-i18n="login_usuario">Usuário</span><input type="text" id="login-usuario" autocomplete="username" autocapitalize="none" required></label>
+      <label class="campo"><span data-i18n="login_senha">Senha</span><input type="password" id="login-senha" autocomplete="current-password" required></label>
+      <label class="campo" id="login-campo-confirmar" style="display:none"><span data-i18n="login_confirmar_senha">Repita a senha</span><input type="password" id="login-confirmar" autocomplete="new-password"></label>
+      <p class="erro-login" id="login-erro" role="alert"></p>
+      <button class="botao primario" id="login-botao" type="submit" data-i18n="login_entrar">Entrar</button>
+      <a class="link-tv" href="#timer" data-i18n="login_abrir_timer">Abrir só o Timer (TV)</a>
+    </form>
   </section>
 
   <!-- #offline -->

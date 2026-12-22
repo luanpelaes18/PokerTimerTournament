@@ -137,6 +137,29 @@
     if (pollingTimer) { clearInterval(pollingTimer); pollingTimer = null; }
   }
 
+  // ---- login: percebe quando o servidor recusa por falta de login/permissão ----
+  // O app.js faz dezenas de chamadas fetch("/api/...") espalhadas. Em vez de
+  // tratar 401/403 em cada uma, embrulhamos o fetch do navegador UMA vez aqui:
+  // a função nova chama o fetch original e, antes de devolver a resposta,
+  // olha o status.
+  // - 401 (sem login ou sessão vencida): dispara o evento "sessao-expirada",
+  //   que o app.js escuta para voltar à tela de login.
+  // - 403 (logado, mas o papel não permite): mostra um aviso.
+  // Rotas do próprio login ficam de fora: lá um 401 é só "senha errada", e
+  // quem trata é o formulário de login.
+  var fetchOriginal = window.fetch.bind(window);
+  var ROTAS_DE_LOGIN = ["/api/login", "/api/setup", "/api/me", "/api/logout"];
+
+  window.fetch = function (url, opcoes) {
+    return fetchOriginal(url, opcoes).then(function (resp) {
+      var caminho = typeof url === "string" ? url.split("?")[0] : "";
+      var ehApi = caminho.indexOf("/api/") === 0 && ROTAS_DE_LOGIN.indexOf(caminho) === -1;
+      if (ehApi && resp.status === 401) window.dispatchEvent(new CustomEvent("sessao-expirada"));
+      if (ehApi && resp.status === 403) avisar(window.I18N.t("erro_sem_permissao"));
+      return resp;
+    });
+  };
+
   // ---- chamadas de ação: aplicam mutação otimista local e revertem se falhar ----
   function avisar(mensagem) {
     // Mostra uma mensagem curta no "toast" (caixinha no rodapé da tela) por
@@ -167,13 +190,21 @@
       body: JSON.stringify(corpo || {}),
     })
       .then(function (resp) {
-        if (!resp.ok) throw new Error("Falha na requisição (" + resp.status + ")");
+        if (!resp.ok) {
+          var erro = new Error("Falha na requisição (" + resp.status + ")");
+          erro.status = resp.status; // usado no catch abaixo
+          throw erro;
+        }
         return resp.json();
       })
       .then(function (novoEstado) { definirEstado(novoEstado); return novoEstado; })
-      .catch(function () {
+      .catch(function (erro) {
         definirEstado(anterior);
-        avisar(window.I18N ? window.I18N.t("admin_erro_salvar") : "Não foi possível salvar. Verifique a conexão e tente novamente.");
+        // 401/403 já foram avisados pelo fetch embrulhado (acima); repetir o
+        // aviso genérico aqui só cobriria a mensagem certa.
+        if (erro.status !== 401 && erro.status !== 403) {
+          avisar(window.I18N ? window.I18N.t("admin_erro_salvar") : "Não foi possível salvar. Verifique a conexão e tente novamente.");
+        }
         return null;
       });
   }

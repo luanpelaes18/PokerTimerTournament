@@ -18,7 +18,7 @@ pip install -r requirements.txt
 uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 
-Abra `http://localhost:8000` no computador que está rodando o servidor (ele cai em `#menu`).
+Abra `http://localhost:8000` no computador que está rodando o servidor. Na primeira vez, o app pede para **criar o administrador** (usuário e senha); depois disso, cada acesso pede login (ver "Login e usuários").
 
 Para os outros dispositivos (celular do gerente, TV do timer) na **mesma rede Wi-Fi**, descubra o IP local do computador que está rodando o servidor:
 
@@ -27,10 +27,10 @@ Para os outros dispositivos (celular do gerente, TV do timer) na **mesma rede Wi
 
 E acesse `http://<esse-ip>:8000` nos outros dispositivos. Rotas diretas:
 
-- `http://<ip>:8000/#admin` — cadastrar torneios (nome, valores, fichas, premiação, estrutura de níveis), ver o histórico dos anteriores e excluir torneios criados por engano
-- `http://<ip>:8000/#gerente` — escolher/ativar o torneio, cadastrar jogadores, rebuy/add-on/reentrada/pagamento, controlar o timer e finalizar
-- `http://<ip>:8000/#timer` — relógio grande para a TV/monitor (só exibição: blinds, fichas, premiação)
-- `http://<ip>:8000/#configuracao` — logo do sistema, modelos de ficha, tema de cores e idioma (vale pra todos os torneios)
+- `http://<ip>:8000/#admin` — (só Admin) cadastrar torneios (nome, valores, fichas, premiação, estrutura de níveis), ver o histórico dos anteriores e excluir torneios criados por engano
+- `http://<ip>:8000/#gerente` — (Gerente ou Admin) escolher/ativar o torneio, cadastrar jogadores, rebuy/add-on/reentrada/pagamento, controlar o timer e finalizar
+- `http://<ip>:8000/#timer` — relógio grande para a TV/monitor (só exibição: blinds, fichas, premiação). **Abre sem login.**
+- `http://<ip>:8000/#configuracao` — (só Admin) usuários, logo do sistema, modelos de ficha, tema de cores e idioma (vale pra todos os torneios)
 
 ## Fluxo de uso
 
@@ -55,6 +55,24 @@ Só o torneio **ativo** pode ter o timer tocado — dá pra cadastrar/editar out
 - Alarme sonoro (bipes crescentes) na troca de nível e aviso 30s antes — só dispara quando o nível avança sozinho (tempo esgotado), nunca em clique manual nos botões do timer — e toca apenas em quem está olhando o relógio (Timer/Gerente).
 - Interruptor claro/escuro (ícone flutuante no canto superior direito, em todas as telas) e seleção de torneio persistente entre recargas da página.
 - **Tema de cores** e **idioma** selecionáveis globalmente (ver seção abaixo).
+
+## Login e usuários
+
+- **Primeiro acesso**: sem nenhum usuário cadastrado, o app mostra a tela "Criar administrador". Não existe senha padrão no código.
+- **Papéis**:
+  - **Admin** pode tudo: cadastrar/excluir torneios, Configuração e usuários.
+  - **Gerente** controla o jogo no dia: jogadores, pagamentos, timer, premiação, ativar e finalizar torneio.
+  - **TV / Timer** não precisa de login. Abra `#timer` direto (ou o link "Abrir só o Timer (TV)" na tela de login); ela só exibe e qualquer tentativa de alterar algo é recusada.
+- **Usuários**: o Admin cadastra, remove e troca a senha dos outros em **Configuração → Usuários**. Ninguém remove o próprio usuário e sempre sobra pelo menos um Admin.
+- **Sessão**: o login dura 30 dias no mesmo navegador. O botão **Sair** fica no topo do menu. Trocar a senha de alguém encerra os logins abertos dessa pessoa.
+- **Esqueceu a senha do Admin?** No computador do servidor, na pasta do projeto e com o ambiente virtual ativado:
+
+  ```bash
+  python redefinir_senha.py          # lista os usuários
+  python redefinir_senha.py NOME     # pede a nova senha (não aparece na tela)
+  ```
+
+- **Proteções**: a senha é guardada só como hash (PBKDF2-SHA256 com sal, 600 mil iterações); o token de sessão fica num cookie `HttpOnly` e o banco guarda só o hash dele; 5 senhas erradas seguidas bloqueiam aquele aparelho por 1 minuto. As permissões são conferidas no servidor em cada rota, não só escondendo botões.
 
 ## Primeiro uso
 
@@ -92,4 +110,4 @@ O tema "Padrão" segue a marca "LK" definida em [`lk-poker-identidade-visual/SKI
 
 ## Observação de segurança
 
-Não há login — qualquer pessoa com o endereço IP na rede local pode acessar e editar os dados. Aceitável para uso doméstico entre amigos; não exponha esse servidor na internet.
+O app roda em HTTP na rede local, então usuário e senha trafegam sem criptografia pelo Wi-Fi. Aceitável para uso doméstico entre amigos; não exponha esse servidor na internet sem colocar HTTPS na frente. A tela Timer e o estado do torneio (`GET /api/state` e o WebSocket) são públicos para quem está na rede, por decisão de projeto: a TV não precisa de login.

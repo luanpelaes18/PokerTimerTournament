@@ -6,10 +6,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import auth
 import db
 
 # "app" é a aplicação FastAPI inteira — cada @app.get/post/patch/delete abaixo
@@ -371,7 +372,7 @@ def obter_estado(tournament_id: Optional[str] = None):
         con.close()
 
 
-@app.post("/api/participants")
+@app.post("/api/participants", dependencies=[Depends(auth.exigir_gerente)])
 async def criar_participante(body: NovoParticipante):
     """Cadastra um jogador novo no torneio (ao vivo, ou um rascunho se
     body.tournamentId vier preenchido). Dá pra qualquer dispositivo conectado
@@ -394,7 +395,7 @@ async def criar_participante(body: NovoParticipante):
     return await publicar_estado(tid)
 
 
-@app.delete("/api/participants/{participant_id}")
+@app.delete("/api/participants/{participant_id}", dependencies=[Depends(auth.exigir_gerente)])
 async def remover_participante(participant_id: str):
     """Apaga um participante por completo (diferente de "eliminar", que só
     marca eliminated=1 e mantém o histórico dele) — usado quando alguém foi
@@ -412,7 +413,7 @@ async def remover_participante(participant_id: str):
     return await publicar_estado(torneio["id"])
 
 
-@app.post("/api/participants/{participant_id}/rebuy")
+@app.post("/api/participants/{participant_id}/rebuy", dependencies=[Depends(auth.exigir_gerente)])
 async def registrar_rebuy(participant_id: str):
     """Rebuy: jogador AINDA ATIVO compra fichas de novo (sem nunca ter sido
     eliminado) — só incrementa o contador de rebuys, que entra nas contas de
@@ -432,7 +433,7 @@ async def registrar_rebuy(participant_id: str):
     return await publicar_estado(torneio["id"])
 
 
-@app.post("/api/participants/{participant_id}/reentry")
+@app.post("/api/participants/{participant_id}/reentry", dependencies=[Depends(auth.exigir_gerente)])
 async def registrar_reentrada(participant_id: str):
     """Reentrada: jogador JÁ ELIMINADO paga de novo pra voltar ao jogo — mesmo
     custo/fichas de um rebuy (incrementa rebuys), mas também marca
@@ -458,7 +459,7 @@ async def registrar_reentrada(participant_id: str):
     return await publicar_estado(torneio["id"])
 
 
-@app.post("/api/participants/{participant_id}/addon")
+@app.post("/api/participants/{participant_id}/addon", dependencies=[Depends(auth.exigir_gerente)])
 async def registrar_addon(participant_id: str):
     """Add-on: compra única de fichas extra (sem virar um "rebuy" contado à
     parte), bloqueada pra quem já está eliminado — a pessoa precisa fazer a
@@ -480,7 +481,7 @@ async def registrar_addon(participant_id: str):
     return await publicar_estado(torneio["id"])
 
 
-@app.patch("/api/participants/{participant_id}")
+@app.patch("/api/participants/{participant_id}", dependencies=[Depends(auth.exigir_gerente)])
 async def atualizar_participante(participant_id: str, body: ParticipanteUpdate):
     """Atualiza paidAmount e/ou eliminated de um participante — os dois únicos
     campos editáveis nele. "campos"/"valores" montam dinamicamente o SQL
@@ -544,13 +545,24 @@ async def atualizar_participante(participant_id: str, body: ParticipanteUpdate):
     return await publicar_estado(torneio_id)
 
 
+# Campos de PATCH /api/admin que o Gerente também pode alterar (premiação e
+# som do alarme, usados na tela Gerente). Qualquer outro campo é só do Admin.
+CAMPOS_ADMIN_LIBERADOS_GERENTE = {"payout", "payoutConfirmed", "muted", "tournamentId"}
+
+
 @app.patch("/api/admin")
-async def atualizar_admin(body: AdminUpdate):
+async def atualizar_admin(body: AdminUpdate, usuario: dict = Depends(auth.exigir_gerente)):
     """Endpoint "faz-tudo" pra editar a configuração de um torneio — nome,
     valores, estrutura de níveis, fichas cadastradas, premiação... tudo que
     não seja ação de jogador ou controle de timer passa por aqui. "mapa" liga
     o nome do campo no JSON (lado esquerdo, como o AdminUpdate e o app.js
-    chamam) à coluna real da tabela tournaments (lado direito)."""
+    chamam) à coluna real da tabela tournaments (lado direito).
+    Exige login de Gerente ou Admin; "usuario" é quem está logado. Um Gerente
+    que mande qualquer campo fora de CAMPOS_ADMIN_LIBERADOS_GERENTE recebe 403."""
+    if usuario["role"] != "admin":
+        enviados = set(body.model_dump(exclude_unset=True))
+        if not enviados <= CAMPOS_ADMIN_LIBERADOS_GERENTE:
+            raise HTTPException(403, "sem_permissao")
     mapa = {
         "name": "name",
         "levels": "levels_json",
@@ -614,7 +626,7 @@ def _aplicar_timer(con, row, **mudancas):
     con.commit()
 
 
-@app.post("/api/timer/play")
+@app.post("/api/timer/play", dependencies=[Depends(auth.exigir_gerente)])
 async def timer_play():
     """Toca o timer: muda status pra "running" e marca reference_at = agora —
     é a partir desse instante que _elapsed_seconds soma tempo decorrido."""
@@ -631,7 +643,7 @@ async def timer_play():
     return await publicar_estado()
 
 
-@app.post("/api/timer/pause")
+@app.post("/api/timer/pause", dependencies=[Depends(auth.exigir_gerente)])
 async def timer_pause():
     """Pausa o timer: calcula quanto tempo já tinha decorrido até agora
     (_elapsed_seconds) e "congela" esse valor em elapsed_before_ref, limpando
@@ -648,7 +660,7 @@ async def timer_pause():
     return await publicar_estado()
 
 
-@app.post("/api/timer/next")
+@app.post("/api/timer/next", dependencies=[Depends(auth.exigir_gerente)])
 async def timer_next(body: AvancoNivel = AvancoNivel()):
     """Avança pro próximo nível (sem passar do último). motivo="auto"/"manual"
     decide se o front toca o alarme sonoro (só em avanço automático)."""
@@ -672,7 +684,7 @@ async def timer_next(body: AvancoNivel = AvancoNivel()):
     return await publicar_estado(level_change_reason=motivo)
 
 
-@app.post("/api/timer/prev")
+@app.post("/api/timer/prev", dependencies=[Depends(auth.exigir_gerente)])
 async def timer_prev():
     """Volta pro nível anterior (sem passar do primeiro) — sempre manual, por
     isso nunca toca alarme (level_change_reason="manual")."""
@@ -688,7 +700,7 @@ async def timer_prev():
     return await publicar_estado(level_change_reason="manual")
 
 
-@app.post("/api/timer/reset")
+@app.post("/api/timer/reset", dependencies=[Depends(auth.exigir_gerente)])
 async def timer_reset():
     """Reinicia o torneio: volta pro nível 1 e zera o tempo decorrido (mas
     mantém o status rodando/pausado como estava, e os jogadores/pagamentos
@@ -704,7 +716,7 @@ async def timer_reset():
     return await publicar_estado(level_change_reason="manual")
 
 
-@app.post("/api/timer/adjust")
+@app.post("/api/timer/adjust", dependencies=[Depends(auth.exigir_gerente)])
 async def timer_adjust(body: AjusteTimer):
     """Ajusta o tempo decorrido em ±deltaMinutes (os botões -1min/+1min) sem
     trocar de nível. elapsed_novo nunca fica negativo (max com 0.0)."""
@@ -737,7 +749,7 @@ def _finalizar_torneio(con, tournament_id: str):
     db.registrar_evento(con, tournament_id, "torneio_finalizado")
 
 
-@app.post("/api/tournaments/finalizar")
+@app.post("/api/tournaments/finalizar", dependencies=[Depends(auth.exigir_gerente)])
 async def finalizar_torneio():
     """Finaliza o torneio ao vivo (botão "Finalizar torneio" no Gerente) — a
     partir daí ele vira histórico, travado pra edição, e o Gerente/Timer
@@ -754,7 +766,7 @@ async def finalizar_torneio():
     return await publicar_estado()
 
 
-@app.post("/api/tournaments/novo")
+@app.post("/api/tournaments/novo", dependencies=[Depends(auth.exigir_gerente)])
 async def novo_torneio(body: NovoTorneio):
     """Finaliza o torneio atual (se ainda não tiver sido finalizado) e já cria
     um torneio novo em seguida, tornando-o o atual — um atalho pra "virar a
@@ -778,7 +790,7 @@ class NovoRascunho(BaseModel):
     name: str = "Novo torneio"
 
 
-@app.post("/api/tournaments")
+@app.post("/api/tournaments", dependencies=[Depends(auth.exigir_admin)])
 async def criar_rascunho(body: NovoRascunho):
     """Cria um torneio "de lado" (rascunho), sem mexer no que está ao vivo —
     serve pra preparar a estrutura/valores do próximo jogo com antecedência.
@@ -792,7 +804,7 @@ async def criar_rascunho(body: NovoRascunho):
     return await publicar_estado(tid)
 
 
-@app.post("/api/tournaments/{tournament_id}/ativar")
+@app.post("/api/tournaments/{tournament_id}/ativar", dependencies=[Depends(auth.exigir_gerente)])
 async def ativar_torneio(tournament_id: str):
     """Torna um torneio (normalmente um rascunho) o torneio atual — finaliza o
     que estava ativo antes (se ainda não tivesse sido finalizado) e atualiza
@@ -821,7 +833,7 @@ async def ativar_torneio(tournament_id: str):
     return await publicar_estado(tournament_id)
 
 
-@app.get("/api/tournaments")
+@app.get("/api/tournaments", dependencies=[Depends(auth.exigir_gerente)])
 def listar_torneios():
     """Lista todos os torneios (qualquer status) com um resumo só — usado pra
     montar a lista lateral do Admin/Gerente. Pra ver os detalhes completos de
@@ -837,7 +849,7 @@ def listar_torneios():
         con.close()
 
 
-@app.get("/api/tournaments/{tournament_id}")
+@app.get("/api/tournaments/{tournament_id}", dependencies=[Depends(auth.exigir_gerente)])
 def relatorio_torneio(tournament_id: str):
     """Relatório completo de UM torneio (participantes + totais + linha do
     tempo de eventos) — usado pelo Admin pra exibir o histórico de um torneio
@@ -901,7 +913,7 @@ def relatorio_torneio(tournament_id: str):
         con.close()
 
 
-@app.delete("/api/tournaments/{tournament_id}")
+@app.delete("/api/tournaments/{tournament_id}", dependencies=[Depends(auth.exigir_admin)])
 async def excluir_torneio(tournament_id: str):
     """Apaga um torneio por completo (e seus participantes/eventos junto) —
     usado pra desfazer um cadastro feito por engano no Admin. Bloqueado para o
@@ -1018,7 +1030,7 @@ def _validar_imagem(arquivo: UploadFile):
         raise HTTPException(400, "Envie um arquivo de imagem.")
 
 
-@app.post("/api/config/logo")
+@app.post("/api/config/logo", dependencies=[Depends(auth.exigir_admin)])
 async def enviar_logo(arquivo: UploadFile = File(...)):
     """Recebe um upload de imagem e sobrescreve a logo do sistema (sempre o
     mesmo arquivo, NOME_LOGO) — usada no menu e como marca d'água de fundo
@@ -1029,7 +1041,7 @@ async def enviar_logo(arquivo: UploadFile = File(...)):
     return {"ok": True}
 
 
-@app.post("/api/config/theme")
+@app.post("/api/config/theme", dependencies=[Depends(auth.exigir_admin)])
 async def definir_tema_cor(body: TemaCorUpdate):
     """Troca o tema de cor global (Configuração) e avisa todo mundo conectado
     via WebSocket, pra trocar a paleta em tempo real sem precisar recarregar
@@ -1045,7 +1057,7 @@ async def definir_tema_cor(body: TemaCorUpdate):
     return await publicar_estado()
 
 
-@app.post("/api/config/language")
+@app.post("/api/config/language", dependencies=[Depends(auth.exigir_admin)])
 async def definir_idioma(body: IdiomaUpdate):
     """Mesma ideia de definir_tema_cor, só que pro idioma da interface."""
     if body.language not in db.IDIOMAS_VALIDOS:
@@ -1059,7 +1071,7 @@ async def definir_idioma(body: IdiomaUpdate):
     return await publicar_estado()
 
 
-@app.post("/api/config/chip-model")
+@app.post("/api/config/chip-model", dependencies=[Depends(auth.exigir_admin)])
 async def adicionar_modelo_ficha(
     nome: str = Form(...),
     cor_nome: List[str] = Form(...),
@@ -1105,7 +1117,7 @@ async def adicionar_modelo_ficha(
     }
 
 
-@app.post("/api/config/chip-model/{slug_modelo}/colors")
+@app.post("/api/config/chip-model/{slug_modelo}/colors", dependencies=[Depends(auth.exigir_admin)])
 async def adicionar_cor_ao_modelo(slug_modelo: str, nome: str = Form(...), arquivo: UploadFile = File(...)):
     """Acrescenta UMA cor a um modelo de ficha que já existe — diferente de
     adicionar_modelo_ficha (que cria o modelo inteiro do zero, com várias
@@ -1136,7 +1148,7 @@ async def adicionar_cor_ao_modelo(slug_modelo: str, nome: str = Form(...), arqui
     }
 
 
-@app.delete("/api/config/chip-model/{slug_modelo}/colors/{slug_cor}")
+@app.delete("/api/config/chip-model/{slug_modelo}/colors/{slug_cor}", dependencies=[Depends(auth.exigir_admin)])
 async def remover_cor_do_modelo(slug_modelo: str, slug_cor: str):
     """Remove uma cor específica de um modelo (mantendo o modelo e as outras
     cores dele intactos) — apaga a entrada no manifesto e o arquivo de imagem
@@ -1162,7 +1174,7 @@ async def remover_cor_do_modelo(slug_modelo: str, slug_cor: str):
     }
 
 
-@app.delete("/api/config/chip-model/{slug_modelo}")
+@app.delete("/api/config/chip-model/{slug_modelo}", dependencies=[Depends(auth.exigir_admin)])
 async def remover_modelo_ficha(slug_modelo: str):
     """Remove um modelo de ficha inteiro — apaga a entrada no manifesto e a
     pasta inteira de imagens dele (shutil.rmtree apaga a pasta mesmo não
@@ -1179,6 +1191,170 @@ async def remover_modelo_ficha(slug_modelo: str):
         shutil.rmtree(pasta_modelo)
 
     return {"ok": True}
+
+
+# ------------------------------------------------------------------- login --
+# Rotas de autenticação e de gestão de usuários. A lógica de segurança (hash
+# de senha, token de sessão, limite de tentativas) está em auth.py.
+
+class Credenciais(BaseModel):
+    """Corpo de POST /api/login e POST /api/setup."""
+    username: str
+    password: str
+
+
+class NovoUsuario(BaseModel):
+    """Corpo de POST /api/users — Admin cadastrando alguém."""
+    username: str
+    password: str
+    role: str = "gerente"
+
+
+class NovaSenha(BaseModel):
+    """Corpo de PATCH /api/users/{id}/password."""
+    password: str
+
+
+def _nome_usuario_limpo(nome: str) -> str:
+    """Tira espaços das pontas e recusa nome vazio ou longo demais (40)."""
+    nome = (nome or "").strip()
+    if not nome or len(nome) > 40:
+        raise HTTPException(400, "usuario_invalido")
+    return nome
+
+
+@app.get("/api/me")
+def quem_sou_eu(request: Request):
+    """Primeira coisa que o front pergunta ao abrir: existe algum usuário?
+    (needsSetup = não existe, mostrar "Criar administrador") e quem está
+    logado neste navegador (user = None se ninguém). Rota pública."""
+    con = db.conectar()
+    try:
+        precisa_setup = db.contar_usuarios(con) == 0
+    finally:
+        con.close()
+    return {"needsSetup": precisa_setup, "user": auth.usuario_atual(request)}
+
+
+@app.post("/api/setup")
+def primeiro_acesso(body: Credenciais, response: Response):
+    """Cria o PRIMEIRO usuário (sempre Admin) e já deixa logado. Só funciona
+    enquanto não existe nenhum usuário — depois disso responde 403, então
+    ninguém consegue usar essa rota para criar um admin "por fora"."""
+    nome = _nome_usuario_limpo(body.username)
+    auth.validar_senha_nova(body.password)
+    con = db.conectar()
+    try:
+        if db.contar_usuarios(con) > 0:
+            raise HTTPException(403, "setup_ja_feito")
+        uid = db.criar_usuario(con, nome, auth.gerar_hash_senha(body.password), "admin")
+        token = auth.criar_sessao(con, uid)
+    finally:
+        con.close()
+    auth.gravar_cookie(response, token)
+    return {"user": {"id": uid, "username": nome, "role": "admin"}}
+
+
+@app.post("/api/login")
+def login(body: Credenciais, request: Request, response: Response):
+    """Confere usuário e senha. Certo: cria sessão e grava o cookie. Errado:
+    401 "credenciais_invalidas" (mesma resposta para usuário inexistente e
+    senha errada, para não revelar quais nomes existem). Depois de
+    auth.MAX_FALHAS erros seguidos do mesmo IP: 429 até o bloqueio passar."""
+    ip = request.client.host if request.client else "?"
+    espera = auth.segundos_bloqueado(ip)
+    if espera:
+        raise HTTPException(429, f"muitas_tentativas:{espera}")
+    con = db.conectar()
+    try:
+        row = db.buscar_usuario_por_nome(con, (body.username or "").strip())
+        if row is None or not auth.conferir_senha(body.password or "", row["password_hash"]):
+            auth.registrar_falha(ip)
+            raise HTTPException(401, "credenciais_invalidas")
+        auth.limpar_falhas(ip)
+        token = auth.criar_sessao(con, row["id"])
+    finally:
+        con.close()
+    auth.gravar_cookie(response, token)
+    return {"user": {"id": row["id"], "username": row["username"], "role": row["role"]}}
+
+
+@app.post("/api/logout")
+def logout(request: Request, response: Response):
+    """Encerra o login deste navegador: apaga a sessão no banco e o cookie."""
+    hash_token = auth.hash_token_da_requisicao(request)
+    if hash_token:
+        con = db.conectar()
+        try:
+            db.apagar_sessao(con, hash_token)
+        finally:
+            con.close()
+    auth.apagar_cookie(response)
+    return {"ok": True}
+
+
+@app.get("/api/users", dependencies=[Depends(auth.exigir_admin)])
+def listar_usuarios():
+    """Lista de usuários para a seção "Usuários" da Configuração (só Admin)."""
+    con = db.conectar()
+    try:
+        return db.listar_usuarios(con)
+    finally:
+        con.close()
+
+
+@app.post("/api/users", dependencies=[Depends(auth.exigir_admin)])
+def criar_usuario(body: NovoUsuario):
+    """Admin cadastra um usuário novo (Gerente ou outro Admin)."""
+    nome = _nome_usuario_limpo(body.username)
+    auth.validar_senha_nova(body.password)
+    if body.role not in db.PAPEIS_VALIDOS:
+        raise HTTPException(400, "papel_invalido")
+    con = db.conectar()
+    try:
+        if db.buscar_usuario_por_nome(con, nome):
+            raise HTTPException(400, "usuario_existe")
+        db.criar_usuario(con, nome, auth.gerar_hash_senha(body.password), body.role)
+        return db.listar_usuarios(con)
+    finally:
+        con.close()
+
+
+@app.patch("/api/users/{user_id}/password")
+def trocar_senha(user_id: str, body: NovaSenha, request: Request, usuario: dict = Depends(auth.exigir_admin)):
+    """Admin redefine a senha de alguém (ou a própria). Os outros logins
+    daquele usuário são derrubados; se for a própria senha, o login atual
+    continua (decisão 3 do plano: recuperação de senha é feita pelo Admin)."""
+    auth.validar_senha_nova(body.password)
+    con = db.conectar()
+    try:
+        if db.buscar_usuario_por_id(con, user_id) is None:
+            raise HTTPException(404, "usuario_nao_encontrado")
+        db.definir_senha_usuario(con, user_id, auth.gerar_hash_senha(body.password))
+        manter = auth.hash_token_da_requisicao(request) if user_id == usuario["id"] else None
+        db.apagar_sessoes_do_usuario(con, user_id, exceto_token_hash=manter)
+    finally:
+        con.close()
+    return {"ok": True}
+
+
+@app.delete("/api/users/{user_id}")
+def remover_usuario(user_id: str, usuario: dict = Depends(auth.exigir_admin)):
+    """Remove um usuário. Duas travas: ninguém remove a si mesmo (evita se
+    trancar para fora sem querer) e o último Admin nunca é removido."""
+    if user_id == usuario["id"]:
+        raise HTTPException(400, "remover_a_si_mesmo")
+    con = db.conectar()
+    try:
+        alvo = db.buscar_usuario_por_id(con, user_id)
+        if alvo is None:
+            raise HTTPException(404, "usuario_nao_encontrado")
+        if alvo["role"] == "admin" and db.contar_admins(con) <= 1:
+            raise HTTPException(400, "ultimo_admin")
+        db.remover_usuario(con, user_id)
+        return db.listar_usuarios(con)
+    finally:
+        con.close()
 
 
 # --------------------------------------------------------------- estáticos --

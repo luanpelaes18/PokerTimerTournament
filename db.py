@@ -126,6 +126,30 @@ def inicializar():
             details TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL
         );
+
+        -- Quem pode entrar no sistema. "username" é único sem diferenciar
+        -- maiúsculas (COLLATE NOCASE: "Ana" e "ana" são o mesmo usuário).
+        -- "password_hash" NUNCA é a senha em si — é o resultado do PBKDF2
+        -- (ver auth.gerar_hash_senha). "role" é "admin" ou "gerente".
+        CREATE TABLE IF NOT EXISTS users (
+            id TEXT PRIMARY KEY,
+            username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            password_hash TEXT NOT NULL,
+            role TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+
+        -- Uma linha por login ativo (um mesmo usuário pode estar logado no
+        -- celular e no notebook ao mesmo tempo = 2 linhas). "token_hash" é o
+        -- SHA-256 do token que fica no cookie do navegador: se alguém copiar
+        -- o arquivo do banco, não consegue usar esses valores como cookie.
+        -- ON DELETE CASCADE: apagar o usuário apaga as sessões dele junto.
+        CREATE TABLE IF NOT EXISTS sessions (
+            token_hash TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL
+        );
         """
     )
     con.commit()
@@ -358,4 +382,120 @@ def definir_idioma(con, idioma):
         """,
         (idioma,),
     )
+    con.commit()
+
+
+# ------------------------------------------------------------------ usuários --
+# Funções de acesso às tabelas users/sessions. A parte de segurança (gerar e
+# conferir hash de senha, criar token de sessão) fica em auth.py — aqui é só
+# ler/gravar no banco.
+
+# Papéis aceitos. A ordem importa: quanto mais à direita, mais permissões
+# (auth.exigir_papel usa a posição na lista pra comparar).
+PAPEIS_VALIDOS = ["gerente", "admin"]
+
+
+def _usuario_para_dict(row):
+    """Converte uma linha da tabela users no formato enviado ao front —
+    sem o password_hash, que nunca sai do servidor."""
+    return {"id": row["id"], "username": row["username"], "role": row["role"], "createdAt": row["created_at"]}
+
+
+def contar_usuarios(con):
+    """Quantos usuários existem. Zero = primeiro acesso: o app mostra a tela
+    "Criar administrador" em vez da tela de login (ver /api/me e /api/setup)."""
+    return con.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+
+
+def contar_admins(con):
+    """Quantos usuários têm papel admin — usado pra nunca deixar o sistema
+    sem nenhum admin (ver remover_usuario em app.py)."""
+    return con.execute("SELECT COUNT(*) FROM users WHERE role = 'admin'").fetchone()[0]
+
+
+def listar_usuarios(con):
+    """Todos os usuários, em ordem alfabética, já no formato do front."""
+    rows = con.execute("SELECT * FROM users ORDER BY username COLLATE NOCASE").fetchall()
+    return [_usuario_para_dict(r) for r in rows]
+
+
+def buscar_usuario_por_nome(con, username):
+    """Linha completa (com password_hash) do usuário, ou None. Usado só no
+    login, onde o hash precisa ser conferido."""
+    return con.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+
+
+def buscar_usuario_por_id(con, user_id):
+    """Linha completa do usuário pelo id, ou None."""
+    return con.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+
+
+def criar_usuario(con, username, password_hash, role):
+    """Insere um usuário novo e devolve o id. Quem chama já validou o papel e
+    gerou o hash da senha. Se o nome já existir, o SQLite levanta
+    sqlite3.IntegrityError (por causa do UNIQUE) — app.py trata esse caso."""
+    uid = novo_id()
+    con.execute(
+        "INSERT INTO users (id, username, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)",
+        (uid, username, password_hash, role, agora_iso()),
+    )
+    con.commit()
+    return uid
+
+
+def definir_senha_usuario(con, user_id, password_hash):
+    """Troca o hash da senha de um usuário."""
+    con.execute("UPDATE users SET password_hash = ? WHERE id = ?", (password_hash, user_id))
+    con.commit()
+
+
+def remover_usuario(con, user_id):
+    """Apaga o usuário (as sessões dele somem junto, pelo ON DELETE CASCADE)."""
+    con.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    con.commit()
+
+
+def gravar_sessao(con, token_hash, user_id, expires_at):
+    """Registra um login novo. expires_at é um texto ISO 8601 em UTC."""
+    con.execute(
+        "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+        (token_hash, user_id, agora_iso(), expires_at),
+    )
+    con.commit()
+
+
+def buscar_sessao(con, token_hash):
+    """Linha da sessão junto com os dados do usuário dono dela (JOIN), ou None."""
+    return con.execute(
+        """
+        SELECT s.token_hash, s.expires_at, u.id AS user_id, u.username, u.role
+        FROM sessions s JOIN users u ON u.id = s.user_id
+        WHERE s.token_hash = ?
+        """,
+        (token_hash,),
+    ).fetchone()
+
+
+def apagar_sessao(con, token_hash):
+    """Encerra um login específico (botão "Sair" ou sessão vencida)."""
+    con.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+    con.commit()
+
+
+def apagar_sessoes_do_usuario(con, user_id, exceto_token_hash=None):
+    """Derruba todos os logins de um usuário — usado quando a senha dele é
+    trocada, pra quem souber a senha antiga não continuar logado. Se
+    exceto_token_hash vier preenchido, aquela sessão é mantida (assim quem
+    troca a PRÓPRIA senha não é deslogado do aparelho em que está)."""
+    if exceto_token_hash:
+        con.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?", (user_id, exceto_token_hash))
+    else:
+        con.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+    con.commit()
+
+
+def apagar_sessoes_vencidas(con):
+    """Limpa do banco as sessões cuja validade já passou. Comparar texto ISO
+    funciona porque todos os timestamps são gravados no mesmo formato UTC."""
+    con.execute("DELETE FROM sessions WHERE expires_at < ?", (agora_iso(),))
     con.commit()
